@@ -7,6 +7,11 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from bd.database import Session, engine, Base
 from models.movie import Movie as ModelMovie
 from fastapi.encoders import jsonable_encoder
+import os
+import secrets
+from fastapi.middleware.cors import CORSMiddleware
+
+
 
 # Configuración de FastAPI
 app = FastAPI(
@@ -15,8 +20,28 @@ app = FastAPI(
     version="0.0.1"
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
+
 # Configuración de autenticación Bearer
 security = HTTPBearer()
+def verificar_token(
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+):
+    data = validateToken(credentials.credentials)
+
+    if data is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Token inválido o expirado"
+        )
+
+    return data
 
 # Creación de las tablas
 Base.metadata.create_all(bind=engine)
@@ -97,7 +122,8 @@ def get_movies_by_category(
 
 
 # POST: Registrar una película
-@app.post("/movies", tags=["Movies"], status_code=201)
+@app.post("/movies", tags=["Movies"], status_code=201,
+          dependencies=[Depends(verificar_token)])
 def create_movie(movie: Movie):
     with Session() as db:
         if db.get(ModelMovie, movie.id) is not None:
@@ -120,7 +146,8 @@ def create_movie(movie: Movie):
 
 
 # PUT: Actualizar una película en SQLite
-@app.put("/movies/{id}", tags=["Movies"], status_code=200)
+@app.put("/movies/{id}", tags=["Movies"], status_code=200,
+         dependencies=[Depends(verificar_token)])
 def update_movie(id: int, movie: Movie):
     with Session() as db:
         result = db.query(ModelMovie).filter(
@@ -150,7 +177,8 @@ def update_movie(id: int, movie: Movie):
 
 
 # DELETE: Eliminar una película de SQLite
-@app.delete("/movies/{id}", tags=["Movies"], status_code=200)
+@app.delete("/movies/{id}", tags=["Movies"], status_code=200,
+            dependencies=[Depends(verificar_token)])
 def delete_movie(id: int):
     with Session() as db:
         result = db.query(ModelMovie).filter(
@@ -189,6 +217,16 @@ def validar_formato(formato: str):
 # Autenticación de usuarios con JWT
 @app.post("/login", tags=["authentication"])
 def login(user: User):
+
+    if (
+        user.email != os.environ["API_EMAIL"]
+        or user.password != os.environ["API_PASSWORD"]
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Correo o contraseña incorrectos"
+        )
+
     token = createToken({
         "email": user.email
     })
@@ -197,7 +235,6 @@ def login(user: User):
         "access_token": token,
         "token_type": "bearer"
     }
-
 
 # Validar token JWT
 @app.get("/validar-token", tags=["authentication"])
